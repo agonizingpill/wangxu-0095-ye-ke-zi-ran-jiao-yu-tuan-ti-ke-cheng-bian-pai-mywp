@@ -48,3 +48,17 @@ class GroupRequest(BaseModel):
 class ReleaseNote(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     reason: str = Field(min_length=2, max_length=160)
+
+
+class StatsCompute(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    season: str = Field(pattern=r"^\d{4}-Q[1-4]$")
+    day_from: date
+    day_to: date
+
+    @model_validator(mode="after")
+    def check_window(self):
+        if self.day_to < self.day_from:
+            raise ValueError("统计结束日不能早于开始日")
+        return self

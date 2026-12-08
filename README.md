@@ -40,6 +40,16 @@ curl http://localhost:18394/health
 
 预订时先锁定团体和目标班次，再以当前余位复核状态并一次性写入所有占位；不同团体争同一班次也经过该检查。释放保留原记录并把座位重新计入余量。课程内容和日程来自馆方预载的合成目录，演示日为 2026-12-06。当前跨场地转场分钟为固定馆内路径数据。
 
+## 季度加课统计
+
+`POST /stats/demand-gap/compute` 以团体登记、课单和班次目录为输入，按季度窗口（`season` 如 `2027-Q1`，加 `day_from`/`day_to`）出各兴趣缺口和该加的那类课。口径要点：
+
+- 分母覆盖窗口内**全部**登记团体，晚补登和没排上的团都计入；只有 `booked` 且占位未释放的课单计为已排节数，释放过的旧课单与待审提案不重复计孩子的课节。
+- 每团可回查申请几节、排上几节、缺的兴趣（`GET /stats/demand-gap/{season}/cohorts/{code}`）；缺的节数只落到它登记过的兴趣，逐兴趣缺额之和等于该团缺额。
+- 汇总出各兴趣的申请/已排/缺口节数，`recommendations` 按缺口降序给出该加的那类课。
+- 同一批次重算只替换草稿，不重复计数；300 个团、100 个班次 3 秒内出单。
+- `POST /stats/demand-gap/{season}/publish`（admin）把草稿整体换成发布版：发布失败旧版不动；已发布的数字被数据库触发器冻结，不随补登改动，历史版本经 `GET /stats/demand-gap/{season}/reports/{version}` 回查。
+
 ## 运维
 
 | 模块 | 实现 |
@@ -47,6 +57,7 @@ curl http://localhost:18394/health
 | API、鉴权、审计 | FastAPI 与 JWT，`backend/main.py`、`backend/core/` |
 | 业务词汇 | `domain/contracts.py` 的 `Interest`、`PlanState`；与 `migrations/011_school_groups.sql`、`migrations/012_field_itineraries.sql` 中的值同步 |
 | 课程编排与占位 | `domain/itinerary_search.py`、`domain/bookings.py`、PostgreSQL 16 |
+| 加课统计与发布快照 | `domain/stats.py`、`domain/stats_routes.py`、`migrations/013_demand_stats.sql` |
 | 任务与代理 | Python 3.11.2 worker、Redis 7 健康状态、Nginx 网关 |
 
 Compose 启动 gateway、backend、worker、db、redis。运行 `docker compose ps` 确认服务，`docker compose logs backend worker` 排查。开发机安装 `backend/requirements.txt`，在 `backend/` 运行 `uvicorn main:app --reload`，另设 `DATABASE_URL`、`JWT_SECRET` 与 `REDIS_URL`。Compose 端口使用 `GATEWAY_PORT`、`BACKEND_PORT`、`DB_PORT`，自动演示数据使用 `SEED_DEMO`。在共享环境部署前请改用独立口令及密钥。清理环境时使用 `docker compose down -v`。
@@ -71,10 +82,13 @@ MIT 许可。详见 [LICENSE](LICENSE)。
 │   │   ├── relevance.py         计算课程与团体主题需求的相关性
 │   │   ├── itinerary_search.py  在容量与转场约束下搜索可行课单
 │   │   ├── bookings.py          确认占位及释放原课单的名额
+│   │   ├── stats.py             季度加课统计：兴趣缺口、逐团缺额与发布快照
+│   │   ├── stats_routes.py      统计计算、发布与逐团回查的 API
 │   │   ├── tasks.py             为 worker 注册本项目的异步任务
 │   │   └── seed.py              准备业务演示数据
 │   ├── migrations/              按编号执行的 PostgreSQL 迁移，覆盖研学班次、学校团体和行程占位
 │   │   └── 001_core.sql         创建账号、审计事件和任务队列表
+│   ├── tests/                   统计口径、幂等重算、发布不可变与 300 团性能测试
 │   └── scripts/                 演示环境初始化命令
 │       └── seed_demo.py         初始化演示账号并导入业务样例
 ├── gateway/                     Nginx 网关配置
